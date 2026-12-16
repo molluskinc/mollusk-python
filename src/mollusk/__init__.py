@@ -27,6 +27,7 @@ from ._errors import (
     RateLimitError,
     RequestTooLargeError,
     ServiceUnavailableError,
+    TestKeyNotAllowedError,
 )
 from ._models import (
     Address,
@@ -99,6 +100,7 @@ __all__ = [
     "RateLimitInfo",
     "RequestTooLargeError",
     "ServiceUnavailableError",
+    "TestKeyNotAllowedError",
     "Usage",
     "Version",
     "__version__",

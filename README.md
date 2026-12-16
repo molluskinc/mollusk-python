@@ -86,7 +86,9 @@ batch = client.run_batch("addresses.csv", "results.csv")  # create, upload, star
 
 or step by step: `create_batch`, `upload_batch_file`, `start_batch`, `get_batch` / `wait_for_batch`,
 `batch_results` / `download_batch_results`, `cancel_batch`, `delete_batch_files`, `list_batches` / `iter_batches`.
-A batch file may hold only the location columns (`address`, or `street`, `city`, `state`, `zip`, with `unit`,
+`upload_batch_file` sends a file of up to 32 MiB in one PUT and a larger one in resumable parts
+(`part_size=`), picking up after a failed part from what the upload session received. A batch file may hold only
+the location columns (`address`, or `street`, `city`, `state`, `zip`, with `unit`,
 `county` and `candidate_id`; for reverse, `lat` and `lon`). Test keys cannot make batches.
 
 ### Errors
@@ -96,6 +98,7 @@ Every API error raises a subclass of `mollusk.APIError` with `status`, `code`, `
 | Status | Code | Exception |
 |:--|:--|:--|
 | 400 | `bad_request` | `BadRequestError` |
+| 400 | `test_key_not_allowed` (a test key on a batch endpoint) | `TestKeyNotAllowedError` (a `BadRequestError`) |
 | 401 | `missing_key`, `invalid_key`, `expired_key` | `AuthenticationError` |
 | 402 | `quota_exceeded`, `free_network_exhausted`, `payment_required` | `PaymentRequiredError` |
 | 403 | `key_revoked` | `PermissionDeniedError` |
@@ -105,7 +108,7 @@ Every API error raises a subclass of `mollusk.APIError` with `status`, `code`, `
 | 410 | `gone` | `GoneError` |
 | 413 | `request_too_large` | `RequestTooLargeError` |
 | 429 | `rate_limited` | `RateLimitError` (after the retries) |
-| 500 | `internal` | `InternalServerError` |
+| 500 | `internal` (also a 502 or 504 from the load balancer) | `InternalServerError` |
 | 501 | `not_implemented` | `NotImplementedByServerError` |
 | 503 | `not_ready`, `not_available` | `ServiceUnavailableError` |
 
@@ -114,8 +117,9 @@ Network failures raise `APIConnectionError` (`APITimeoutError` for timeouts). Al
 
 ### Retries and timeouts
 
-`Client(timeout=30.0, max_retries=3, max_retry_wait=120.0)`. A 429 waits the server's `Retry-After`; 500, 502,
-503, 504, timeouts and connection errors back off exponentially with jitter. Creating, starting and cancelling a
+`Client(timeout=30.0, max_retries=3, max_retry_wait=120.0)`. A 429, and a 503 `not_ready` (the service is starting),
+wait the server's `Retry-After`; 500, 502, 504, timeouts and connection errors back off exponentially with jitter.
+A 503 `not_available` (test keys cannot be answered just now) is not retried. Creating, starting and cancelling a
 batch are retried only when the server says it did not act (429, 503). Pass `http_client=httpx.Client(...)` for
 proxies or custom transports.
 

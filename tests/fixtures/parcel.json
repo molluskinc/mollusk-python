@@ -1,5 +1,5 @@
 {"request_id": "0123456789abcdef0123456a",
- "parcel": {"parcel_id": "99001.12-0034", "mollusk_parcel_id": "mp_01jb2x", "parcels_parcel_id": "3f9c2a7d41e0b86c", "county_fips": "99001", "tolerance_m": 1,
+ "parcel": {"parcel_id": "99001.12-0034", "mollusk_parcel_id": "mp_01jb2x", "parcels_parcel_id": "3f9c2a7d41e0b86c", "source_id": "example_source_1", "county_fips": "99001", "tolerance_m": 1,
   "geometry": {"type": "Polygon", "coordinates": [[[-139.9991, 30.0001], [-139.9988, 30.0001], [-139.9988, 30.0003], [-139.9991, 30.0003], [-139.9991, 30.0001]]]},
   "buildings": [
    {"rooftop": true, "area_m2": 180.5, "height_m": 6.2, "confidence": 0.93,

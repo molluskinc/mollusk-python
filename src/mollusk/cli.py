@@ -44,6 +44,7 @@ RESULT_COLUMNS = (
     "candidates",
     "corrections",
     "error",
+    "source_id",
 )
 # How many times an item that was not answered in time (not_answered, internal) is sent again.
 ITEM_RESENDS = 2
@@ -265,6 +266,7 @@ def _result_row(item: BulkItem) -> Dict[str, Any]:
         "candidates": json.dumps(a.raw.get("candidates"), separators=(",", ":")) if a.candidates else "",
         "corrections": json.dumps(a.raw.get("corrections"), separators=(",", ":")) if a.ok else "",
         "error": "",
+        "source_id": a.source_id or "",
     }
 
 

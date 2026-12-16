@@ -10,6 +10,7 @@ from conftest import MockAPI, fixture
 
 CASES = [
     (400, "bad_request", mollusk.BadRequestError),
+    (400, "test_key_not_allowed", mollusk.TestKeyNotAllowedError),
     (401, "missing_key", mollusk.AuthenticationError),
     (401, "invalid_key", mollusk.AuthenticationError),
     (401, "expired_key", mollusk.AuthenticationError),
@@ -151,3 +152,24 @@ def test_retry_after_http_date() -> None:
     assert parse_retry_after("Wed, 21 Oct 2015 07:28:00 GMT") == 0.0
     assert parse_retry_after("5") == 5.0
     assert parse_retry_after("nonsense") is None
+
+
+def test_503_not_ready_honours_retry_after(api: MockAPI, client: mollusk.Client, sleeps: List[float]) -> None:
+    api.error("GET", "/v1/usage", 503, "not_ready", headers={"Retry-After": "60"})
+    api.json("GET", "/v1/usage", fixture("usage"))
+    assert client.usage().plan == "free"
+    assert sleeps == [60.0]
+
+
+def test_503_not_available_is_not_retried(api: MockAPI, client: mollusk.Client, sleeps: List[float]) -> None:
+    api.error("POST", "/v1/geocode", 503, "not_available")
+    with pytest.raises(mollusk.ServiceUnavailableError) as e:
+        client.geocode("10 Main St, Springfield, ZZ 00001")
+    assert e.value.code == "not_available" and len(api.requests) == 1 and sleeps == []
+
+
+def test_test_key_on_batch(api: MockAPI, client: mollusk.Client) -> None:
+    api.error("POST", "/v1/batches", 400, "test_key_not_allowed")
+    with pytest.raises(mollusk.TestKeyNotAllowedError) as e:
+        client.create_batch("geocode")
+    assert isinstance(e.value, mollusk.BadRequestError)

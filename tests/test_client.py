@@ -40,6 +40,7 @@ def test_geocode_one_line_posts_json(api: MockAPI, client: mollusk.Client) -> No
     assert a.address is not None and a.address.formatted == "10 Main St, Springfield, ZZ 00001"
     assert a.corrections[0].field == "zip" and a.corrections[0].from_ == "00002" and a.corrections[0].to == "00001"
     assert a.parcel_id == "99001.12-0034" and a.mollusk_parcel_id == "mp_01jb2x"
+    assert a.source_id == "example_source_1"
     assert r.data_version == "2026m12d" and r.attribution
     assert r.rate_limit is not None and r.rate_limit.rate_limit == 10 and r.rate_limit.quota_remaining == 8766
     assert r.rate_limit.quota_reset == dt.datetime(2027, 1, 1, tzinfo=dt.timezone.utc)
@@ -94,6 +95,10 @@ def test_bulk_limits(client: mollusk.Client) -> None:
         client.geocode_bulk(["a"] * 1001)
     with pytest.raises(ValueError):
         client.geocode_bulk([{"adress": "typo"}])
+    with pytest.raises(ValueError):
+        client.geocode_bulk([{"id": "x" * 129, "address": "a"}])
+    with pytest.raises(ValueError):
+        client.reverse_bulk([{"id": True, "lat": 1, "lon": 2}])
 
 
 def test_reverse_bulk(api: MockAPI, client: mollusk.Client) -> None:
@@ -218,3 +223,51 @@ def test_cancel_and_delete(api: MockAPI, client: mollusk.Client) -> None:
     api.json("DELETE", "/v1/batches/b1", dict(fixture("batch_succeeded"), files_deleted="2026-12-16T12:00:00Z"))
     assert client.cancel_batch("b1").state == "cancelling"
     assert client.delete_batch_files("b1").files_deleted is not None
+
+
+def test_upload_in_parts_resumes(api: MockAPI, client: mollusk.Client, tmp_path: Path) -> None:
+    part = 256 * 1024
+    data = bytes(range(256)) * (part * 5 // 2 // 256)  # 2.5 parts
+    src = tmp_path / "big.csv"
+    src.write_bytes(data)
+    received = bytearray()
+    log: List[str] = []
+    state = {"fail_once": True}
+
+    def session(req: httpx.Request) -> httpx.Response:
+        rng = req.headers["content-range"]
+        log.append(rng)
+        assert "authorization" not in req.headers
+        if rng.startswith("bytes */"):
+            return httpx.Response(308, headers={"Range": f"bytes=0-{len(received) - 1}"} if received else {})
+        first = int(rng.split()[1].split("-")[0])
+        if first == part and state["fail_once"]:
+            state["fail_once"] = False
+            raise httpx.WriteError("connection reset", request=req)
+        assert first == len(received)
+        received.extend(req.read())
+        if len(received) == len(data):
+            return httpx.Response(200)
+        return httpx.Response(308, headers={"Range": f"bytes=0-{len(received) - 1}"})
+
+    api.add("PUT", "/session/abc", session)
+    client.upload_batch_file("https://upload.example.test/session/abc", src, part_size=part)
+    assert bytes(received) == data
+    total = len(data)
+    assert log == [
+        f"bytes 0-{part - 1}/{total}",
+        f"bytes {part}-{2 * part - 1}/{total}",
+        f"bytes */{total}",
+        f"bytes {part}-{2 * part - 1}/{total}",
+        f"bytes {2 * part}-{total - 1}/{total}",
+    ]
+
+
+def test_upload_single_put_must_finish(api: MockAPI, client: mollusk.Client, tmp_path: Path) -> None:
+    src = tmp_path / "in.csv"
+    src.write_text("address\nx\n")
+    api.add("PUT", "/session/abc", httpx.Response(308))
+    with pytest.raises(mollusk.APIError):
+        client.upload_batch_file("https://upload.example.test/session/abc", src)
+    with pytest.raises(ValueError):
+        client.upload_batch_file("https://upload.example.test/session/abc", src, part_size=1000)

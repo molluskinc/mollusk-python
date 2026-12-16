@@ -178,6 +178,7 @@ class Answer:
     parcel_id: Optional[str] = None
     mollusk_parcel_id: Optional[str] = None
     parcels_parcel_id: Optional[str] = None
+    source_id: Optional[str] = None
     distance_m: Optional[float] = None
     spread_m: Optional[float] = None
     candidates: List[Candidate] = field(default_factory=list)
@@ -204,6 +205,7 @@ class Answer:
             parcel_id=d.get("parcel_id"),
             mollusk_parcel_id=d.get("mollusk_parcel_id"),
             parcels_parcel_id=d.get("parcels_parcel_id"),
+            source_id=d.get("source_id"),
             distance_m=_opt_float(d.get("distance_m")),
             spread_m=_opt_float(d.get("spread_m")),
             candidates=[Candidate.from_dict(c) for c in d.get("candidates") or []],
@@ -341,6 +343,7 @@ class Parcel:
     buildings: List[Building]
     mollusk_parcel_id: Optional[str] = None
     parcels_parcel_id: Optional[str] = None
+    source_id: Optional[str] = None
     tolerance_m: Optional[float] = None
     withheld: Optional[str] = None
     geometry: Optional[Polygon] = None
@@ -357,6 +360,7 @@ class Parcel:
             buildings=[Building.from_dict(b) for b in d.get("buildings") or []],
             mollusk_parcel_id=d.get("mollusk_parcel_id"),
             parcels_parcel_id=d.get("parcels_parcel_id"),
+            source_id=d.get("source_id"),
             tolerance_m=_opt_float(d.get("tolerance_m")),
             withheld=d.get("withheld"),
             geometry=Polygon.from_dict(geom) if geom is not None else None,

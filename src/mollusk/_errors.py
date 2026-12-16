@@ -28,6 +28,7 @@ __all__ = [
     "RateLimitError",
     "RequestTooLargeError",
     "ServiceUnavailableError",
+    "TestKeyNotAllowedError",
     "error_for",
 ]
 
@@ -91,6 +92,12 @@ class BadRequestError(APIError):
     """400 bad_request: a missing or conflicting part, an unknown field, a value out of range."""
 
 
+class TestKeyNotAllowedError(BadRequestError):
+    """400 test_key_not_allowed: a test key on a batch endpoint; batch files need a live key."""
+
+    __test__ = False  # not a pytest test class
+
+
 class AuthenticationError(APIError):
     """401 missing_key, invalid_key or expired_key."""
 
@@ -132,7 +139,7 @@ class RateLimitError(APIError):
 
 
 class InternalServerError(APIError):
-    """500 internal (and other 5xx a proxy may give). Not counted."""
+    """500 internal, and 502 or 504 from the load balancer (their body may not be JSON). Not counted."""
 
 
 class NotImplementedByServerError(APIError):
@@ -140,7 +147,8 @@ class NotImplementedByServerError(APIError):
 
 
 class ServiceUnavailableError(APIError):
-    """503 not_ready or not_available. Not counted."""
+    """503 not_ready (the service is starting; it sends Retry-After) or not_available (test keys cannot be
+    answered just now; use a live key). Not counted."""
 
 
 _BY_STATUS: Dict[int, Type[APIError]] = {
@@ -161,6 +169,7 @@ _BY_STATUS: Dict[int, Type[APIError]] = {
 
 _BY_CODE: Dict[str, Type[APIError]] = {
     "bad_request": BadRequestError,
+    "test_key_not_allowed": TestKeyNotAllowedError,
     "missing_key": AuthenticationError,
     "invalid_key": AuthenticationError,
     "expired_key": AuthenticationError,

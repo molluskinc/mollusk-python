@@ -14,4 +14,7 @@ All notable changes to this project are documented here. The format follows
 - One exception class per documented error code; retries with backoff on 429 and 5xx honouring `Retry-After`.
 - `mollusk` command: `geocode`, `reverse`, `parcel`, `usage`, `plans`, `version`, `batch` (a CSV through the bulk
   API, chunked to the key's rate, resumable) and `jobs` (batch file jobs). Table or JSON output.
+- `TestKeyNotAllowedError` (400 `test_key_not_allowed`); `source_id` on answers and parcels (some service
+  accounts only); a 503 `not_ready` waits its `Retry-After`, a 503 `not_available` is not retried.
+- Batch uploads of large files in resumable parts.
 - Contract tests against the vendored API spec, and `scripts/refresh_spec.py` to update it.

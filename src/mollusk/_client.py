@@ -55,6 +55,9 @@ DEFAULT_BASE_URL = "https://geocoder.mollusk.io"
 ENV_API_KEY = "MOLLUSK_API_KEY"
 ENV_BASE_URL = "MOLLUSK_BASE_URL"
 MAX_BULK_ITEMS = 1000
+MAX_BULK_ID_CHARS = 128
+UPLOAD_PART_UNIT = 256 * 1024
+DEFAULT_UPLOAD_PART = 128 * UPLOAD_PART_UNIT  # 32 MiB
 
 _GEOCODE_FIELDS = ("address", "street", "unit", "city", "county", "state", "zip", "candidate_id")
 _RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
@@ -212,8 +215,19 @@ class Client:
         data, _ = self._request("POST", "/v1/batches", json=body, idempotent=False)
         return Batch.from_dict(data)
 
-    def upload_batch_file(self, upload: Union[Batch, str], file: Union[PathLike, IO[bytes]]) -> None:
-        """PUT a CSV file to a batch's upload URL (no key is sent there). ``file`` is a path or a binary file.
+    def upload_batch_file(
+        self,
+        upload: Union[Batch, str],
+        file: Union[PathLike, IO[bytes]],
+        *,
+        part_size: int = DEFAULT_UPLOAD_PART,
+    ) -> None:
+        """Upload a CSV file to a batch's upload URL (no key is sent there). ``file`` is a path or a binary file.
+
+        The upload URL is a resumable upload session. A file of at most ``part_size`` bytes goes up in one PUT; a
+        larger file (from a path or a seekable file) goes up in parts of ``part_size`` (a multiple of 256 KiB),
+        and a part that fails is resumed from what the session says arrived. The upload does not check the 5 GB
+        limit: start_batch refuses a larger file.
 
         The input CSV may hold only the location columns: for geocode ``address``, or ``street``, ``city``,
         ``state``, ``zip``, with ``unit``, ``county`` and ``candidate_id``; for reverse ``lat`` and ``lon``.
@@ -222,33 +236,74 @@ class Client:
         url = upload.upload_url if isinstance(upload, Batch) else upload
         if not url:
             raise MolluskError("no upload_url: it is only in the answer to create_batch")
-        headers = {"Content-Type": "text/csv", "User-Agent": self._user_agent}
+        if part_size <= 0 or part_size % UPLOAD_PART_UNIT:
+            raise ValueError("part_size must be a positive multiple of 256 KiB")
         if isinstance(file, (str, os.PathLike)):
-            path = Path(file)
-            headers["Content-Length"] = str(path.stat().st_size)
-            with path.open("rb") as fh:
-                self._put_upload(url, fh, headers)
+            with Path(file).open("rb") as fh:
+                self._upload(url, fh, part_size)
         else:
-            self._put_upload(url, file, headers)
+            self._upload(url, file, part_size)
 
-    def _put_upload(self, url: str, fh: IO[bytes], headers: Dict[str, str]) -> None:
-        def chunks() -> Iterator[bytes]:
-            while True:
-                b = fh.read(1 << 20)
-                if not b:
-                    return
-                yield b
-
+    def _upload(self, url: str, fh: IO[bytes], part_size: int) -> None:
+        size: Optional[int] = None
         try:
-            r = self._http.put(url, content=chunks(), headers=headers)
+            start = fh.tell()
+            size = fh.seek(0, os.SEEK_END) - start
+            fh.seek(start)
+        except (OSError, AttributeError, ValueError):
+            start = 0
+        headers = {"Content-Type": "text/csv", "User-Agent": self._user_agent}
+        if size is None or size <= part_size:
+            data = fh.read()
+            r = self._upload_put(url, data, headers)
+            if r.status_code not in (200, 201):
+                raise _upload_error(r)
+            return
+        sent = 0
+        failures = 0
+        while True:
+            fh.seek(start + sent)
+            data = fh.read(min(part_size, size - sent))
+            end = sent + len(data) - 1
+            h = dict(headers, **{"Content-Range": f"bytes {sent}-{end}/{size}"})
+            try:
+                r = self._upload_put(url, data, h)
+            except APIConnectionError:
+                failures += 1
+                if failures > self.max_retries:
+                    raise
+                self._sleep(self._backoff(failures - 1))
+                sent = self._upload_offset(url, size)
+                continue
+            if r.status_code in (200, 201):
+                return
+            if r.status_code == 308:
+                sent = _range_end(r.headers.get("range"))
+                failures = 0
+                continue
+            if r.status_code in (429, 500, 502, 503, 504) and failures < self.max_retries:
+                failures += 1
+                self._sleep(self._backoff(failures - 1))
+                sent = self._upload_offset(url, size)
+                continue
+            raise _upload_error(r)
+
+    def _upload_put(self, url: str, data: bytes, headers: Dict[str, str]) -> httpx.Response:
+        try:
+            return self._http.put(url, content=data, headers=headers)
         except httpx.TimeoutException as e:
             raise APITimeoutError(f"upload timed out: {e}") from e
         except httpx.TransportError as e:
             raise APIConnectionError(f"upload failed: {e}") from e
-        if r.status_code >= 400:
-            raise APIError(
-                f"the upload was refused: {r.text[:200]}", status=r.status_code, code=None, headers=r.headers
-            )
+
+    def _upload_offset(self, url: str, size: int) -> int:
+        """Ask the upload session how many bytes arrived (an empty PUT with Content-Range: bytes */SIZE)."""
+        r = self._upload_put(url, b"", {"Content-Range": f"bytes */{size}", "User-Agent": self._user_agent})
+        if r.status_code in (200, 201):
+            return size
+        if r.status_code == 308:
+            return _range_end(r.headers.get("range"))
+        raise _upload_error(r)
 
     def start_batch(self, batch_id: str) -> Batch:
         """The upload is complete: count the rows, check the quota and start. The 24 hours start now."""
@@ -434,6 +489,8 @@ class Client:
                 return data, rl
 
             retryable = r.status_code in _RETRY_STATUSES and (idempotent or r.status_code in _NOT_PROCESSED)
+            if retryable and r.status_code == 503 and _error_code(r) == "not_available":
+                retryable = False  # test keys cannot be answered just now; waiting does not help
             if retryable and attempt < self.max_retries:
                 wait = parse_retry_after(r.headers.get("retry-after"))
                 if wait is None:
@@ -443,6 +500,14 @@ class Client:
                     attempt += 1
                     continue
             raise _api_error(r)
+
+
+def _error_code(r: httpx.Response) -> Optional[str]:
+    try:
+        err = r.json().get("error")
+        return str(err.get("code")) if isinstance(err, dict) else None
+    except (ValueError, AttributeError):
+        return None
 
 
 def _api_error(r: httpx.Response) -> APIError:
@@ -461,6 +526,17 @@ def _api_error(r: httpx.Response) -> APIError:
     return error_for(r.status_code, code, message, request_id, r.headers)
 
 
+def _upload_error(r: httpx.Response) -> APIError:
+    return APIError(f"the upload was refused: {r.text[:200]}", status=r.status_code, code=None, headers=r.headers)
+
+
+def _range_end(value: Optional[str]) -> int:
+    """The next byte to send after a 308: its Range header is "bytes=0-N", or absent when nothing arrived."""
+    if not value or "-" not in value:
+        return 0
+    return int(value.rsplit("-", 1)[1]) + 1
+
+
 def _drop_none(**kw: Any) -> Dict[str, Any]:
     return {k: v for k, v in kw.items() if v is not None}
 
@@ -476,6 +552,16 @@ def _check_bulk_size(n: int) -> None:
         raise ValueError(f"a bulk call takes at most {MAX_BULK_ITEMS} items; got {n} (see mollusk.chunked)")
 
 
+def _check_id(item: Mapping[str, Any]) -> None:
+    rid = item.get("id")
+    if rid is None:
+        return
+    if isinstance(rid, bool) or not isinstance(rid, (str, int, float)):
+        raise ValueError("a bulk id is a string or a number")
+    if len(str(rid)) > MAX_BULK_ID_CHARS:
+        raise ValueError(f"a bulk id is at most {MAX_BULK_ID_CHARS} characters")
+
+
 def _geocode_item(item: GeocodeItem) -> Dict[str, Any]:
     if isinstance(item, str):
         return {"address": item}
@@ -483,6 +569,7 @@ def _geocode_item(item: GeocodeItem) -> Dict[str, Any]:
     unknown = set(out) - set(_GEOCODE_FIELDS) - {"id"}
     if unknown:
         raise ValueError(f"unknown field(s) in a bulk item: {', '.join(sorted(unknown))}")
+    _check_id(out)
     return out
 
 
@@ -492,6 +579,7 @@ def _reverse_item(item: ReverseItem) -> Dict[str, Any]:
         unknown = set(out) - {"id", "lat", "lon", "inside_parcel"}
         if unknown:
             raise ValueError(f"unknown field(s) in a bulk point: {', '.join(sorted(unknown))}")
+        _check_id(out)
         return out
     lat, lon = item
     return {"lat": float(lat), "lon": float(lon)}
