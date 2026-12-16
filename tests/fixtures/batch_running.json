@@ -1,0 +1,2 @@
+{"batch_id": "b_01jexample", "operation": "geocode", "state": "running", "created": "2026-12-16T10:00:00Z", "started": "2026-12-16T10:01:00Z",
+ "deadline": "2026-12-17T10:01:00Z", "rows": 3, "rows_done": 1, "codes": {"OK": 1}}

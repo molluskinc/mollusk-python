@@ -1,0 +1,4 @@
+{"batches": [{"batch_id": "b_2", "operation": "reverse", "state": "cancelled", "created": "2026-12-15T10:00:00Z"},
+             {"batch_id": "b_1", "operation": "geocode", "state": "succeeded", "created": "2026-12-14T10:00:00Z", "rows": 10, "rows_done": 10,
+              "files_deleted": "2026-12-15T09:00:00Z"}],
+ "next_cursor": "c_next"}

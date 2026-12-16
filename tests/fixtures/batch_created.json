@@ -1,0 +1,2 @@
+{"batch_id": "b_01jexample", "operation": "geocode", "state": "waiting_for_upload", "created": "2026-12-16T10:00:00.123456789Z",
+ "upload_url": "https://upload.example.test/session/abc", "upload_expires": "2026-12-23T10:00:00Z"}

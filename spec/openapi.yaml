@@ -1,0 +1,1093 @@
+openapi: 3.1.0
+info:
+  title: Mollusk Geocoder API
+  version: 1.0.0
+  summary: Forward and reverse geocoding of US addresses, one at a time, up to 1,000 in one call, or in CSV files.
+  description: |
+    The machine-readable contract of the public API at https://geocoder.mollusk.io. Every response body of these
+    operations is checked against this file by the API's own tests.
+
+    Authentication: an API key in the Authorization header (`Authorization: Bearer mgk_live_...`) or in the
+    X-Api-Key header. Never in the URL. A test key (mgk_test_...) answers from sample data, an invented state ZZ
+    ("10 Main St, Springfield, ZZ 00001"), and is never counted; it meets the rate limit like a live key.
+
+    Counting: one record is one address or one coordinate that is answered, by a single call, a bulk call or a
+    batch file. NO_MATCH, AMBIGUOUS and every other 200 answer count; a refused request (4xx, 5xx) does not.
+    Plans and their prices are at GET /v1/plans.
+
+    Limits: 8 KB a request (query string or body; 1 MB and 1,000 items for a bulk call), a rate in calls a second
+    for each key (bulk calls spend one call for each item), records a month for each account, 10,000,000 rows and
+    5 GB a batch file. Every counted call returns the X-RateLimit-Limit and X-Quota-* headers.
+
+    Errors always have the same form (schema Error): `{"error":{"code":"...","message":"...","request_id":"..."}}`.
+    Codes do not change; messages may. A 4xx error is the caller's (bad_request, the key errors, rate_limited,
+    the quota errors); a 5xx is ours (internal, not_ready, not_available) and is not counted: retry once.
+    A path that does not exist answers 404 not_found; a path that exists, called with a method it does not take,
+    answers 405 method_not_allowed with an Allow header that lists its methods.
+
+    Versions: /v1 changes only by adding. A field that goes away gets 6 months' notice. Every answer carries
+    data_version and code_version, and an attribution that customers who show or resell results must show.
+  license:
+    name: Proprietary
+    identifier: LicenseRef-Proprietary
+  contact:
+    url: https://geocoder.mollusk.io/docs
+externalDocs:
+  description: API documentation
+  url: https://geocoder.mollusk.io/docs
+servers:
+  - url: https://geocoder.mollusk.io
+    description: Production
+security:
+  - bearerKey: []
+  - headerKey: []
+tags:
+  - name: geocode
+    description: Single and bulk lookups, and the parcel call. Each answered address or point is one record.
+  - name: batch
+    description: CSV files of up to 10,000,000 rows, answered within 24 hours of the start call.
+  - name: account
+    description: Usage and the price list.
+  - name: service
+    description: Versions.
+paths:
+  /v1/geocode:
+    get:
+      tags: [geocode]
+      operationId: geocodeGet
+      summary: Geocode one address
+      description: |
+        One record. Send either address (the whole address in one line) or street, with any of unit, city, county,
+        state and zip; street with county and state is enough. A part wins over the same part read from the text.
+        Street with state alone searches the whole state (note statewide_search) and often answers AMBIGUOUS.
+        A place without a street (zip, or city and state, as parts or as address: "78701", "Austin, TX 78701")
+        answers APPROXIMATE at the ZIP's or the city's centre, and so does a PO box (note po_box).
+        An AMBIGUOUS answer lists up to 10 candidates; repeat the call with a candidate_id, alone or with the first
+        input (one more record).
+        Text over 512 bytes (address, or street, city, state and zip together) answers BAD_ADDRESS with the note
+        too_long and is counted.
+      parameters:
+        - $ref: '#/components/parameters/Address'
+        - $ref: '#/components/parameters/Street'
+        - $ref: '#/components/parameters/Unit'
+        - $ref: '#/components/parameters/City'
+        - $ref: '#/components/parameters/County'
+        - $ref: '#/components/parameters/State'
+        - $ref: '#/components/parameters/Zip'
+        - $ref: '#/components/parameters/CandidateId'
+      responses: &geocodeResponses
+        '200':
+          description: An answer. NO_MATCH, AMBIGUOUS and the other codes are also a 200, and each counts as one record.
+          headers: &limitHeaders
+            X-Request-Id: {$ref: '#/components/headers/RequestId'}
+            X-RateLimit-Limit: {$ref: '#/components/headers/RateLimit'}
+            X-Quota-Limit: {$ref: '#/components/headers/QuotaLimit'}
+            X-Quota-Remaining: {$ref: '#/components/headers/QuotaRemaining'}
+            X-Quota-Reset: {$ref: '#/components/headers/QuotaReset'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GeocodeResponse'}
+              examples:
+                rooftop:
+                  summary: 'Input "10 Main, Springfield, ZZ 00002": the street type and the ZIP differ from our data.'
+                  value:
+                    request_id: 0123456789abcdef01234568
+                    result:
+                      code: OK
+                      accuracy: rooftop
+                      lat: 30.000203
+                      lon: -139.998951
+                      confidence: 0.85
+                      county_fips: '99001'
+                      parcel_id: 99001.12-0034
+                      mollusk_parcel_id: mp_01jb2x
+                      parcels_parcel_id: 3f9c2a7d41e0b86c
+                      address: {house_number: '10', street: Main St, city: Springfield, state: ZZ, zip: '00001', formatted: '10 Main St, Springfield, ZZ 00001'}
+                      corrections:
+                        - {field: zip, from: '00002', to: '00001'}
+                      notes: [zip_differs]
+                    data_version: 2026m12d
+                    code_version: 0.1.0
+                    attribution: &attribution [Public parcel, building footprint and address data, 'Microsoft Global ML Building Footprints, CDLA Permissive 2.0']
+                approximate:
+                  summary: 'Input "78701": a ZIP alone answers at its centre.'
+                  value:
+                    request_id: 0123456789abcdef01234567
+                    result:
+                      code: APPROXIMATE
+                      accuracy: zip
+                      lat: 30.27
+                      lon: -97.74
+                      confidence: 0.5
+                      county_fips: '48453'
+                      address: {state: TX, zip: '78701', formatted: 'TX 78701'}
+                      corrections: []
+                    data_version: 2026m12d
+                    code_version: 0.1.0
+                    attribution: *attribution
+                ambiguous:
+                  summary: 'Input street "10 Main St", state ZZ: two counties have it.'
+                  value:
+                    request_id: 0123456789abcdef01234569
+                    result:
+                      code: AMBIGUOUS
+                      confidence: 0
+                      notes: [statewide_search]
+                      candidates:
+                        - candidate_id: c1.ZZ.99001.main_20st.10.00001
+                          county_fips: '99001'
+                          accuracy: parcel
+                          address: {house_number: '10', street: Main St, city: Springfield, state: ZZ, zip: '00001', formatted: '10 Main St, Springfield, ZZ 00001'}
+                        - candidate_id: c1.ZZ.99003.main_20st.10.00003
+                          county_fips: '99003'
+                          accuracy: address_point
+                          address: {house_number: '10', street: Main St, city: Fairview, state: ZZ, zip: '00003', formatted: '10 Main St, Fairview, ZZ 00003'}
+                    data_version: 2026m12d
+                    code_version: 0.1.0
+                    attribution: *attribution
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    post:
+      tags: [geocode]
+      operationId: geocodePost
+      summary: Geocode one address (JSON body)
+      description: As GET /v1/geocode, with the parts in a JSON body. Unknown fields are refused (400).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/GeocodeRequest'}
+            examples:
+              line: {value: {address: '10 Main St, Springfield, ZZ 00001'}}
+              parts: {value: {street: 10 Main St, city: Springfield, state: ZZ}}
+              county: {value: {street: 10 Main St, unit: Apt 4, county: Alpha, state: ZZ}}
+              place: {value: {zip: '78701'}}
+              candidate: {value: {candidate_id: c1.ZZ.99001.main_20st.10.00001}}
+      responses: *geocodeResponses
+  /v1/reverse:
+    get:
+      tags: [geocode]
+      operationId: reverseGet
+      summary: Find the address at one coordinate
+      description: |
+        One record, the same price as a forward lookup. The answer is the nearest address (accuracy nearest_address,
+        with distance_m) or the nearest street (nearest_street). With inside_parcel=true the parcel at the point is
+        read first: an address of that parcel answers with accuracy inside_parcel and the answer has parcel_id.
+      parameters:
+        - {name: lat, in: query, required: true, schema: {type: number, minimum: -90, maximum: 90}}
+        - {name: lon, in: query, required: true, schema: {type: number, minimum: -180, maximum: 180}}
+        - {name: inside_parcel, in: query, required: false, description: 'true or false (default). Anything else is a 400.', schema: {type: boolean, default: false}}
+      responses: *geocodeResponses
+    post:
+      tags: [geocode]
+      operationId: reversePost
+      summary: Find the address at one coordinate (JSON body)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ReverseRequest'}
+            examples:
+              point: {value: {lat: 30.00018, lon: -139.99896, inside_parcel: true}}
+      responses: *geocodeResponses
+  /v1/geocode/bulk:
+    post:
+      tags: [geocode]
+      operationId: geocodeBulk
+      summary: Geocode up to 1,000 addresses in one call
+      description: |
+        Each item takes the same fields as POST /v1/geocode, plus an optional id (a string or a number, at most 128
+        characters) that comes back with its result. Results are in the order sent; each has index (its place in
+        the request), id, and either the same answer object as the single call (its fields inline) or an error.
+        An item the single call would refuse with a 400 has error code bad_request and is not counted; the others
+        are answered. Each answered item is one record, exactly as a single call. The whole call is refused (402)
+        when the month has fewer records left than it has valid items; nothing is counted then. The rate counts
+        records, not calls: a call of n items spends n of the key's calls a second, and after a call larger than
+        two seconds of the rate the key waits (429, Retry-After) until that is paid back. An item not answered
+        within the call's 10 seconds has error code not_answered and is not counted: send it again. Body at most
+        1 MB. No items, more than 1,000, or an id that is not a string or a number of at most 128 characters
+        refuses the whole call (400).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BulkGeocodeRequest'}
+            examples:
+              mixed:
+                value:
+                  addresses:
+                    - {id: a1, address: '10 Main St, Springfield, ZZ 00001'}
+                    - {id: 2, address: '10 Main St', street: 10 Main St}
+      responses: &bulkResponses
+        '200':
+          description: One result for each item, in the order sent. Answered items count one record each; items with an error do not.
+          headers: *limitHeaders
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BulkResponse'}
+              examples:
+                mixed:
+                  value:
+                    request_id: 0123456789abcdef0123456a
+                    results:
+                      - {index: 0, id: a1, code: OK, accuracy: rooftop, lat: 30.000203, lon: -139.998951, confidence: 0.95, county_fips: '99001', parcel_id: 99001.12-0034, mollusk_parcel_id: mp_01jb2x, parcels_parcel_id: 3f9c2a7d41e0b86c, address: {house_number: '10', street: Main St, city: Springfield, state: ZZ, zip: '00001', formatted: '10 Main St, Springfield, ZZ 00001'}, corrections: []}
+                      - {index: 1, id: 2, error: {code: bad_request, message: 'Send either address or street, with any of unit, city, county, state and zip, or a zip or city alone, or a candidate_id.'}}
+                    data_version: 2026m12d
+                    code_version: 0.1.0
+                    attribution: *attribution
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /v1/reverse/bulk:
+    post:
+      tags: [geocode]
+      operationId: reverseBulk
+      summary: Find the addresses at up to 1,000 coordinates in one call
+      description: |
+        Each point takes lat, lon and an optional id, and may ask for inside_parcel alone; inside_parcel at the top
+        applies to every point. Results, counting, the rate and the limits are as for POST /v1/geocode/bulk.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BulkReverseRequest'}
+            examples:
+              points: {value: {inside_parcel: true, points: [{id: p1, lat: 30.00018, lon: -139.99896}, {id: p2, lat: 30.0005, lon: -139.9995}]}}
+      responses: *bulkResponses
+  /v1/parcels/{parcel_id}:
+    get:
+      tags: [geocode]
+      operationId: getParcel
+      summary: The boundary and the buildings of one parcel
+      description: |
+        One record. The parcel_id comes from a forward or reverse answer and stays the same across data versions
+        where the source keeps its parcel number. The boundary is simplified and is not a survey.
+        An id that cannot be read is a 400 and one that is not in this data version a 404; neither is counted, but
+        both spend the rate limit (429 when over it), and an account at its monthly limit gets the 402 first.
+      parameters:
+        - $ref: '#/components/parameters/ParcelId'
+      responses:
+        '200':
+          description: The parcel. A boundary withheld for its licence is also a 200 and counts as one record.
+          headers: *limitHeaders
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ParcelResponse'}
+              examples:
+                parcel:
+                  value:
+                    request_id: 0123456789abcdef0123456a
+                    parcel:
+                      parcel_id: 99001.12-0034
+                      mollusk_parcel_id: mp_01jb2x
+                      parcels_parcel_id: 3f9c2a7d41e0b86c
+                      county_fips: '99001'
+                      tolerance_m: 1
+                      geometry:
+                        type: Polygon
+                        coordinates: [[[-139.9991, 30.0001], [-139.9988, 30.0001], [-139.9988, 30.0003], [-139.9991, 30.0003], [-139.9991, 30.0001]]]
+                      buildings:
+                        - rooftop: true
+                          area_m2: 180.5
+                          height_m: 6.2
+                          confidence: 0.93
+                          geometry:
+                            type: Polygon
+                            coordinates: [[[-139.99903, 30.00014], [-139.99887, 30.00014], [-139.99887, 30.00026], [-139.99903, 30.00026], [-139.99903, 30.00014]]]
+                        - rooftop: false
+                          area_m2: 36
+                          height_m: null
+                          confidence: null
+                          geometry:
+                            type: Polygon
+                            coordinates: [[[-139.99908, 30.00022], [-139.99904, 30.00022], [-139.99904, 30.00028], [-139.99908, 30.00028], [-139.99908, 30.00022]]]
+                    data_version: 2026m12d
+                    code_version: 0.1.0
+                    attribution: *attribution
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /v1/batches:
+    post:
+      tags: [batch]
+      operationId: createBatch
+      summary: Create a batch and get an upload URL
+      description: |
+        Upload the CSV with PUT to upload_url (an upload session for this one file, at most 5 GB, that needs no key
+        and lasts a week), then call start. A batch not started within that week ends expired. Test keys cannot make
+        batches (400). The file's columns and the result file's columns are described at /docs and in batchResults.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BatchCreate'}
+            examples:
+              geocode: {value: {operation: geocode, filename: addresses.csv, rows: 25000}}
+      responses:
+        '201':
+          description: Created. The state is waiting_for_upload; upload_url and upload_expires are only in this answer.
+          headers: *limitHeaders
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Batch'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '501': {$ref: '#/components/responses/NotImplemented'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    get:
+      tags: [batch]
+      operationId: listBatches
+      summary: List batches, newest first
+      parameters:
+        - {name: limit, in: query, description: 'At most this many (1 to 100, default 20).', schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+        - {name: cursor, in: query, description: 'next_cursor of the page before.', schema: {type: string, maxLength: 200}}
+      responses:
+        '200':
+          description: One page. next_cursor is there when more batches follow.
+          headers: *limitHeaders
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [batches]
+                properties:
+                  batches: {type: array, items: {$ref: '#/components/schemas/Batch'}}
+                  next_cursor: {type: string}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '501': {$ref: '#/components/responses/NotImplemented'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /v1/batches/{batch_id}:
+    get:
+      tags: [batch]
+      operationId: getBatch
+      summary: State of one batch
+      parameters:
+        - $ref: '#/components/parameters/BatchId'
+      responses:
+        '200':
+          description: The batch.
+          headers: *limitHeaders
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Batch'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '501': {$ref: '#/components/responses/NotImplemented'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    delete:
+      tags: [batch]
+      operationId: deleteBatchFiles
+      summary: Delete a finished batch's input and results now
+      description: |
+        Deletes the uploaded file and the results from storage at once, on your direction (Data Processing
+        Addendum, section 9); otherwise they are deleted 7 days after they were written. The batch record stays,
+        with its counts and no addresses, and says when (files_deleted); its results then answer 410. A batch
+        that has not finished must be cancelled first (409). Deleting again answers the same.
+      parameters:
+        - $ref: '#/components/parameters/BatchId'
+      responses:
+        '200':
+          description: The batch, with files_deleted.
+          headers: *limitHeaders
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Batch'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '501': {$ref: '#/components/responses/NotImplemented'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /v1/batches/{batch_id}/start:
+    post:
+      tags: [batch]
+      operationId: startBatch
+      summary: The upload is complete, start the job
+      description: |
+        Counts the rows, checks the quota for the whole file and starts; the 24 hours start now. Before the upload,
+        or a second time, it is a 409. A file over 5 GB is a 400. On the free plan a file of more than 10,000 rows
+        is a 402 (payment_required). A file with more rows than are left this month fails before any row is answered.
+      parameters:
+        - $ref: '#/components/parameters/BatchId'
+      responses:
+        '202':
+          description: Accepted. The state is checking.
+          headers: *limitHeaders
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Batch'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '501': {$ref: '#/components/responses/NotImplemented'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /v1/batches/{batch_id}/cancel:
+    post:
+      tags: [batch]
+      operationId: cancelBatch
+      summary: Stop a batch
+      description: A cancelled batch leaves no result file and counts nothing. A finished batch cannot be cancelled (409).
+      parameters:
+        - $ref: '#/components/parameters/BatchId'
+      responses:
+        '202':
+          description: Cancelling, or cancelled.
+          headers: *limitHeaders
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Batch'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '501': {$ref: '#/components/responses/NotImplemented'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /v1/batches/{batch_id}/results:
+    get:
+      tags: [batch]
+      operationId: batchResults
+      summary: A download URL for the result file
+      description: >-
+        Only once the batch has succeeded (409 before; 410 after you deleted its files). The URL is signed and valid
+        one hour. The file is deleted 7 days after it was written.
+        The file is CSV, one row for each input row, in input order, with the columns
+        id, code, accuracy, lat, lon, confidence, formatted, city, state, zip, county_fips, distance_m, notes,
+        parcel_id, candidates, corrections, house_number, street, unit, data_built, mollusk_parcel_id, parcels_parcel_id,
+        and one more column that is reserved and empty.
+        id is the row number from 1; house_number, street and unit are the matched address's parts (rows with OK or
+        APPROXIMATE; empty otherwise); candidates and corrections are JSON text; data_built is the data's build date,
+        the data_built of /v1/version; mollusk_parcel_id and parcels_parcel_id are those of the row's parcel_id
+        (empty where parcel_id is). New columns are added only at the end.
+      parameters:
+        - $ref: '#/components/parameters/BatchId'
+      responses:
+        '200':
+          description: The download URL.
+          headers: *limitHeaders
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [download_url, expires, rows]
+                properties:
+                  download_url: {type: string, format: uri}
+                  expires: {type: string, format: date-time}
+                  sha256: {type: string, pattern: '^[0-9a-f]{64}$', description: 'Of the result file. Left out when the result has no recorded hash.'}
+                  rows: {type: integer, minimum: 0}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '410': {$ref: '#/components/responses/Gone'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '501': {$ref: '#/components/responses/NotImplemented'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /v1/usage:
+    get:
+      tags: [account]
+      operationId: usage
+      summary: Records used this month
+      description: Not counted, and not rate limited.
+      responses:
+        '200':
+          description: Counts can lag by about one minute.
+          headers:
+            X-Request-Id: {$ref: '#/components/headers/RequestId'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Usage'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /v1/plans:
+    get:
+      tags: [account]
+      operationId: plans
+      summary: The price list
+      description: The plans and prices that billing and the website use, the free allowance, the rate and the limits. No key is needed.
+      security: []
+      responses:
+        '200':
+          description: The price list.
+          headers:
+            X-Request-Id: {$ref: '#/components/headers/RequestId'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PriceList'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /v1/version:
+    get:
+      tags: [service]
+      operationId: version
+      summary: Code and data version
+      description: No key is needed.
+      security: []
+      responses:
+        '200':
+          description: Versions.
+          headers:
+            X-Request-Id: {$ref: '#/components/headers/RequestId'}
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [code_version, data_version, data_built, region, attribution]
+                properties:
+                  code_version: {type: string}
+                  data_version: {type: string}
+                  data_built: {type: string, description: 'The build date of the data, such as 2026-12-12.'}
+                  region: {type: string}
+                  attribution: {type: array, items: {type: string}}
+              examples:
+                version:
+                  value: {code_version: 0.1.0, data_version: 2026m12d, data_built: '2026-12-12', region: us-central1, attribution: *attribution}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+components:
+  securitySchemes:
+    bearerKey: {type: http, scheme: bearer, description: 'An API key, mgk_live_... or mgk_test_..., as Authorization: Bearer <key>.'}
+    headerKey: {type: apiKey, in: header, name: X-Api-Key, description: 'The same key in the X-Api-Key header, when Authorization is not sent.'}
+  parameters:
+    Address: {name: address, in: query, description: 'The whole address in one line. Not with street.', schema: {type: string}}
+    Street: {name: street, in: query, description: House number and street. Not with address., schema: {type: string}}
+    Unit: {name: unit, in: query, description: 'Returned as given, never matched. At most 40 bytes (400).', schema: {type: string, maxLength: 40}}
+    City: {name: city, in: query, schema: {type: string}}
+    County: {name: county, in: query, description: 'The county name (with state) or its 5-digit FIPS code. A fence, as zip and city are. In Connecticut both the planning-region codes (09110 to 09190) and the old county codes (09001 to 09015) are accepted. At most 100 bytes (400).', schema: {type: string, maxLength: 100}}
+    CandidateId: {name: candidate_id, in: query, description: 'From the candidates of an AMBIGUOUS answer. Alone, or with the first input. One that cannot be read is a 400.', schema: {$ref: '#/components/schemas/CandidateId'}}
+    ParcelId: {name: parcel_id, in: path, required: true, schema: {$ref: '#/components/schemas/ParcelId'}}
+    State: {name: state, in: query, description: 'The two-letter code or the name.', schema: {type: string}}
+    Zip: {name: zip, in: query, schema: {type: string}}
+    BatchId: {name: batch_id, in: path, required: true, schema: {type: string, maxLength: 64}}
+  headers:
+    RequestId: {description: The id of this request (also in every body). Quote it to support., schema: {type: string}}
+    RateLimit: {description: Calls a second for this key (a bulk call spends one for each item)., schema: {type: integer}}
+    QuotaLimit: {description: Records a month for this account., schema: {type: integer}}
+    QuotaRemaining: {description: 'Records left this month. Counts can lag by about one minute across copies.', schema: {type: integer}}
+    QuotaReset: {description: First second of the next month in UTC., schema: {type: string, format: date-time}}
+    RetryAfter: {description: Seconds to wait before the next call., schema: {type: integer}}
+    WWWAuthenticate: {description: Always Bearer., schema: {type: string}}
+  responses:
+    BadRequest:
+      description: 'bad_request: the request is wrong (a missing or conflicting part, unknown JSON field, a value out of range, a test key on a batch endpoint). It is not counted.'
+      headers: &errorHeaders
+        X-Request-Id: {$ref: '#/components/headers/RequestId'}
+      content: &errorContent
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Unauthorized:
+      description: 'missing_key, invalid_key or expired_key: send a valid API key. A dashboard session is not an API key (invalid_key).'
+      headers:
+        X-Request-Id: {$ref: '#/components/headers/RequestId'}
+        WWW-Authenticate: {$ref: '#/components/headers/WWWAuthenticate'}
+      content: *errorContent
+    PaymentRequired:
+      description: 'quota_exceeded: the monthly records of the plan are used (or a bulk call or a batch has more rows than are left); the account is stopped until the next month or until a larger plan is bought, and nothing is charged above a plan. free_network_exhausted: a free key whose network (a /24 or /56) has used its one shared free allowance this month. payment_required: a payment failed, or a batch file of more than 10,000 rows on the free plan.'
+      headers: *errorHeaders
+      content: *errorContent
+    Forbidden:
+      description: 'key_revoked: this key was revoked; use another.'
+      headers: *errorHeaders
+      content: *errorContent
+    NotFound:
+      description: 'not_found: no such parcel in this data version, no such batch for this account, or no such endpoint.'
+      headers: *errorHeaders
+      content: *errorContent
+    Conflict:
+      description: 'conflict: the batch''s state does not allow it.'
+      headers: *errorHeaders
+      content: *errorContent
+    Gone:
+      description: 'gone: you deleted this batch''s files.'
+      headers: *errorHeaders
+      content: *errorContent
+    TooLarge:
+      description: 'request_too_large: the query string or the body is over 8 KB (a bulk call''s body: over 1 MB).'
+      headers: *errorHeaders
+      content: *errorContent
+    Internal:
+      description: 'internal: our fault. It is not counted. Retry once.'
+      headers: *errorHeaders
+      content: *errorContent
+    Unavailable:
+      description: 'not_ready: the copy is starting up; retry in a minute. not_available: test keys cannot be answered just now; use a live key. Not counted.'
+      headers: *errorHeaders
+      content: *errorContent
+    NotImplemented:
+      description: 'not_implemented: batch files are not set up on this copy.'
+      headers: *errorHeaders
+      content: *errorContent
+    RateLimited:
+      description: 'rate_limited: over the key''s calls a second. It is not counted. Wait Retry-After seconds.'
+      headers:
+        X-Request-Id: {$ref: '#/components/headers/RequestId'}
+        Retry-After: {$ref: '#/components/headers/RetryAfter'}
+        X-RateLimit-Limit: {$ref: '#/components/headers/RateLimit'}
+        X-Quota-Limit: {$ref: '#/components/headers/QuotaLimit'}
+        X-Quota-Remaining: {$ref: '#/components/headers/QuotaRemaining'}
+        X-Quota-Reset: {$ref: '#/components/headers/QuotaReset'}
+      content: *errorContent
+  schemas:
+    Error:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message, request_id]
+          properties:
+            code:
+              type: string
+              pattern: '^[a-z_]+$'
+              description: |
+                Stable; messages may change. By status - 400 bad_request; 401 missing_key, invalid_key, expired_key;
+                402 quota_exceeded, free_network_exhausted, payment_required; 403 key_revoked; 404 not_found;
+                405 method_not_allowed (with an Allow header); 409 conflict; 410 gone; 413 request_too_large; 429 rate_limited; 500 internal; 501 not_implemented;
+                503 not_ready, not_available. Treat a code you do not know by its status.
+              examples: [rate_limited]
+            message: {type: string, description: For people. It may change.}
+            request_id: {type: string}
+    GeocodeRequest:
+      type: object
+      additionalProperties: false
+      description: Either address or street (not both), or zip, city or candidate_id alone; the other parts with them.
+      properties:
+        address: {type: string, description: The whole address in one line.}
+        street: {type: string, description: House number and street.}
+        unit: {type: string, maxLength: 40, description: 'Returned as given, never matched.'}
+        city: {type: string}
+        county: {type: string, maxLength: 100, description: 'The county name (with state) or its 5-digit FIPS code. A fence, as zip and city are.'}
+        state: {type: string}
+        zip: {type: string}
+        candidate_id: {$ref: '#/components/schemas/CandidateId'}
+      anyOf:
+        - required: [candidate_id]
+        - required: [address]
+        - required: [street]
+        - required: [zip]
+        - required: [city]
+      not: {required: [address, street]}
+    ReverseRequest:
+      type: object
+      additionalProperties: false
+      required: [lat, lon]
+      properties:
+        lat: {type: number, minimum: -90, maximum: 90}
+        lon: {type: number, minimum: -180, maximum: 180}
+        inside_parcel: {type: boolean, default: false, description: 'As the query parameter of GET /v1/reverse.'}
+    BulkGeocodeRequest:
+      type: object
+      additionalProperties: false
+      required: [addresses]
+      properties:
+        addresses:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items:
+            type: object
+            additionalProperties: false
+            description: The fields of GeocodeRequest and an id. An item that breaks GeocodeRequest's rules gets its own bad_request result.
+            properties:
+              id: {$ref: '#/components/schemas/BulkId'}
+              address: {type: string}
+              street: {type: string}
+              unit: {type: string}
+              city: {type: string}
+              county: {type: string}
+              state: {type: string}
+              zip: {type: string}
+              candidate_id: {type: string}
+    BulkReverseRequest:
+      type: object
+      additionalProperties: false
+      required: [points]
+      properties:
+        inside_parcel: {type: boolean, default: false, description: For every point.}
+        points:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items:
+            type: object
+            additionalProperties: false
+            description: The fields of ReverseRequest and an id. A point without lat and lon in range gets its own bad_request result.
+            properties:
+              id: {$ref: '#/components/schemas/BulkId'}
+              lat: {type: number}
+              lon: {type: number}
+              inside_parcel: {type: boolean, default: false}
+    BulkId:
+      description: The caller's own id of an item, returned with its result as sent. At most 128 characters.
+      oneOf: [{type: string}, {type: number}]
+    BulkResponse:
+      type: object
+      additionalProperties: false
+      required: [request_id, results, data_version, code_version, attribution]
+      properties:
+        request_id: {type: string}
+        results:
+          type: array
+          items: {$ref: '#/components/schemas/BulkItem'}
+        data_version: {type: string}
+        code_version: {type: string}
+        attribution: {$ref: '#/components/schemas/Attribution'}
+    BulkItem:
+      description: One item's result. Either the fields of Answer (the same object as the single call's result) or error.
+      type: object
+      unevaluatedProperties: false
+      required: [index]
+      properties:
+        index: {type: integer, minimum: 0, description: "The item's place in the request, from 0."}
+        id: {$ref: '#/components/schemas/BulkId'}
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          description: The item was not answered and is not counted. bad_request - as the single call's 400. not_answered - not answered within the call's time, send it again. internal - our fault, send it again.
+          properties:
+            code: {type: string, enum: [bad_request, not_answered, internal]}
+            message: {type: string}
+      oneOf:
+        - required: [error]
+          not: {required: [code]}
+        - allOf: [{$ref: '#/components/schemas/Answer'}]
+          not: {required: [error]}
+    GeocodeResponse:
+      type: object
+      additionalProperties: false
+      required: [request_id, result, data_version, code_version, attribution]
+      properties:
+        request_id: {type: string}
+        result: {$ref: '#/components/schemas/Answer', unevaluatedProperties: false}
+        data_version: {type: string, description: 'The data that answered, such as 2026m12d.'}
+        code_version: {type: string}
+        attribution: {$ref: '#/components/schemas/Attribution'}
+    Attribution:
+      type: array
+      minItems: 1
+      description: A general credit line ("Public parcel, building footprint and address data") and the notice that the building footprints' licence asks to pass on. Show it where you show or resell results.
+      items: {type: string}
+    Answer:
+      type: object
+      required: [code, confidence]
+      properties:
+        code:
+          type: string
+          enum: [OK, APPROXIMATE, AMBIGUOUS, NO_MATCH, UNSUPPORTED, BAD_ADDRESS]
+          description: |
+            OK - a point for this house number. APPROXIMATE - a street, ZIP or city centre (also a ZIP or city sent
+            alone, and a PO box). AMBIGUOUS - several addresses fit; see candidates. NO_MATCH - not found; notes say
+            why when we can tell. UNSUPPORTED - an address we do not place, such as an intersection. BAD_ADDRESS - the
+            text cannot be read as an address.
+        accuracy:
+          type: string
+          description: |
+            What the point is. Forward, best first - rooftop (the centre of the address's own building outline),
+            address_point (a point public records give for this address), parcel (the parcel's centre, or its largest
+            building on a large parcel, note parcel_point_from_building), range (interpolated between known house
+            numbers), street, zip, city. Reverse - inside_parcel (an address of the parcel at the point),
+            nearest_address, nearest_street. For building-level points keep rooftop, address_point and parcel.
+            Not there with AMBIGUOUS, NO_MATCH, UNSUPPORTED or BAD_ADDRESS.
+          enum: [rooftop, address_point, parcel, range, street, zip, city, inside_parcel, nearest_address, nearest_street]
+        lat: {type: number, minimum: -90, maximum: 90}
+        lon: {type: number, minimum: -180, maximum: 180}
+        confidence: {type: number, minimum: 0, maximum: 1, description: 'How sure we are of the match itself: a rank, not a probability. 0 with AMBIGUOUS and NO_MATCH.'}
+        address: {$ref: '#/components/schemas/Address'}
+        corrections:
+          type: array
+          description: |
+            With OK and APPROXIMATE: what differs between the input and the address as our data holds it, compared in the standard
+            form, in the order street, city, state, zip. Empty when nothing differs, and always empty in a reverse answer. Not there
+            with any other code. A street is listed when the street that matched is another name ("Lombardy Ave" to "Lombardi Ave"),
+            never for another way to write the same name ("Street" for "St", "N" for "North", spacing). It is not address
+            validation: never USPS-verified, CASS or deliverable.
+          items: {$ref: '#/components/schemas/Correction'}
+        county_fips:
+          type: string
+          pattern: '^[0-9]{5}$'
+          description: The current 5-digit county FIPS code of the answer's point. In Connecticut that is the planning region (09110 to 09190), never an old county code.
+        parcel_id:
+          allOf: [{$ref: '#/components/schemas/ParcelId'}]
+          description: 'The parcel that holds the point: rooftop, address_point and parcel answers where public records include the parcel, and reverse answers with inside_parcel=true. A forward answer whose point is in no parcel takes the parcel of another place of the same address within 100 m (note parcel_from_same_address). The key of GET /v1/parcels/{parcel_id}.'
+        mollusk_parcel_id:
+          allOf: [{$ref: '#/components/schemas/MolluskParcelId'}]
+          description: 'The same parcel in Mollusk''s other parcel data: there whenever parcel_id is (except from data built before 2026-12-15). Not a key of GET /v1/parcels/{parcel_id}.'
+        parcels_parcel_id:
+          allOf: [{$ref: '#/components/schemas/ParcelsParcelId'}]
+          description: 'The same parcel''s id in Mollusk''s parcels data: there whenever parcel_id is, except from data built before 2026-12-16. Not a key of GET /v1/parcels/{parcel_id}.'
+        distance_m: {type: number, minimum: 0, description: 'Reverse only: distance from the given point.'}
+        spread_m: {type: number, minimum: 0, description: 'How far apart the places with this address are, when there are several.'}
+        candidates:
+          type: array
+          maxItems: 10
+          description: 'Only with AMBIGUOUS. The note more_candidates says that more than 10 fit, the note same_address_twice that the one candidate stands at two places over 2 km apart (closer, the answer is OK with the same note and confidence at most 0.5).'
+          items: {$ref: '#/components/schemas/Candidate'}
+        notes:
+          type: array
+          items: {type: string, pattern: '^[a-z0-9_]+$'}
+          description: 'What is unusual about the answer, as stable codes, such as statewide_search, zip_city_conflict, unknown_zip, unknown_city (beside the deprecated unknown_zip_or_city, kept until at least 2027-06-14), zip_leading_zero_added, zip_extra_digit_dropped, zip_dropped, state_from_zip, zip_area_search, city_spelling, city_unknown, state_corrected, state_zip_conflict, duplicate_candidates, po_box, too_long, candidate_gone. New notes are added as rules are added; treat one you do not know as information.'
+    Address:
+      type: object
+      additionalProperties: false
+      description: |
+        With OK and APPROXIMATE: the address as our data holds it, with only the parts that were found (a ZIP centre has no street).
+        The unit is as the caller gave it. With any other code: the request as it was read.
+      properties:
+        house_number: {type: string}
+        street: {type: string}
+        unit: {type: string}
+        city: {type: string}
+        state: {type: string}
+        zip: {type: string}
+        formatted: {type: string}
+    Correction:
+      type: object
+      additionalProperties: false
+      required: [field, from, to]
+      properties:
+        field: {type: string, enum: [street, city, state, zip]}
+        from: {type: string, description: What the caller sent.}
+        to: {type: string, description: What our data holds.}
+    CandidateId:
+      type: string
+      maxLength: 400
+      pattern: '^c1\.[A-Z]{2}\.[0-9]{5}\.[A-Za-z0-9_-]+\.[0-9]+(-[0-9]+)?\.[A-Za-z0-9_-]*$'
+      description: |
+        An address, not a row of the index: c1, state, county FIPS, street key, house number, ZIP. Letters, digits and the hyphen
+        stand as they are; every other byte is "_" and two hex digits. The ZIP is as the source holds it: five digits, or nothing.
+        An id whose address is gone gives NO_MATCH (note candidate_gone).
+      examples: [c1.ZZ.99001.main_20st.10.00001]
+    Candidate:
+      type: object
+      additionalProperties: false
+      description: One address that fits. It has no point; the call with its candidate_id gives one.
+      required: [candidate_id, address, county_fips, accuracy]
+      properties:
+        candidate_id: {$ref: '#/components/schemas/CandidateId'}
+        address: {$ref: '#/components/schemas/Address'}
+        county_fips: {type: string, pattern: '^[0-9]{5}$'}
+        accuracy: {type: string, enum: [rooftop, address_point, parcel, range], description: What the answer for this candidate would have today.}
+    ParcelId:
+      type: string
+      maxLength: 256
+      pattern: '^[0-9]{5}[.~][A-Za-z0-9_-]{1,250}$'
+      description: |
+        County FIPS, a dot and the parcel number public records give: letters, digits and the hyphen as they are, every other
+        byte "_" and two hex digits. With "~" instead of the dot, what follows is Mollusk's parcel id (the records give no number).
+      examples: [99001.12-0034]
+    MolluskParcelId:
+      type: string
+      description: |
+        Mollusk's own id of the parcel, by which other Mollusk datasets name it, so they join on it directly. Opaque text;
+        not stable across Mollusk's own changes of a source as parcel_id is.
+      examples: [mp_01jb2x]
+    ParcelsParcelId:
+      type: string
+      description: |
+        The parcel's id in Mollusk's parcels data: a hash in hex, opaque. Not the parcel_id of this API, whose form is fixed,
+        and not mollusk_parcel_id.
+      examples: [3f9c2a7d41e0b86c]
+    Polygon:
+      type: object
+      additionalProperties: false
+      description: 'GeoJSON, WGS 84, longitude first, 6 decimals.'
+      required: [type, coordinates]
+      properties:
+        type: {type: string, const: Polygon}
+        coordinates:
+          type: array
+          items: {type: array, items: {type: array, items: {type: number}, minItems: 2, maxItems: 2}}
+    ParcelResponse:
+      type: object
+      additionalProperties: false
+      required: [request_id, parcel, data_version, code_version, attribution]
+      properties:
+        request_id: {type: string}
+        parcel: {$ref: '#/components/schemas/ParcelDetail'}
+        data_version: {type: string}
+        code_version: {type: string}
+        attribution: {$ref: '#/components/schemas/Attribution'}
+    ParcelDetail:
+      type: object
+      additionalProperties: false
+      required: [parcel_id, county_fips, buildings]
+      properties:
+        parcel_id: {$ref: '#/components/schemas/ParcelId'}
+        mollusk_parcel_id:
+          allOf: [{$ref: '#/components/schemas/MolluskParcelId'}]
+          description: 'The parcel in Mollusk''s other parcel data. With the note parcel_id_shared (one number for several parcels), that of the parcel returned.'
+        parcels_parcel_id:
+          allOf: [{$ref: '#/components/schemas/ParcelsParcelId'}]
+          description: 'The parcel returned, by its id in Mollusk''s parcels data; absent with data built before 2026-12-16.'
+        county_fips: {type: string, pattern: '^[0-9]{5}$'}
+        tolerance_m: {type: number, minimum: 0, description: The boundary was simplified by up to this many metres. It is not a survey.}
+        withheld: {type: string, enum: [licence], description: 'No geometry: the boundary''s licence does not allow it.'}
+        geometry: {$ref: '#/components/schemas/Polygon'}
+        buildings:
+          type: array
+          maxItems: 100
+          description: 'The building outlines on the parcel, largest first. Empty when there is none. The note buildings_truncated says that the parcel has more than 100.'
+          items: {$ref: '#/components/schemas/Building'}
+        buildings_withheld: {type: string, enum: [licence], description: 'No buildings: the footprint data is switched off.'}
+        notes: {type: array, items: {type: string, pattern: '^[a-z0-9_]+$'}, description: 'Such as parcel_id_shared and buildings_truncated.'}
+    Building:
+      type: object
+      additionalProperties: false
+      description: 'One outline from building footprint data (see the attribution field). It comes from a model reading imagery and may be years old.'
+      required: [rooftop, geometry, area_m2, height_m, confidence]
+      properties:
+        rooftop: {type: boolean, description: 'True for one building of the parcel at most: the largest, on a parcel of at most an acre, whose centre is the rooftop point of the parcel''s own address. An address with an address point can have another building of the list as its rooftop.'}
+        geometry: {$ref: '#/components/schemas/Polygon'}
+        area_m2: {type: number, minimum: 0}
+        height_m: {type: [number, 'null'], description: Null where the data gives none.}
+        confidence: {type: [number, 'null'], minimum: 0, maximum: 1, description: 'The footprint data''s own value for the outline, not ours. Null where it gives none.'}
+    BatchCreate:
+      type: object
+      additionalProperties: false
+      required: [operation]
+      properties:
+        operation: {type: string, enum: [geocode, reverse]}
+        filename: {type: string, maxLength: 120, description: Not kept.}
+        rows: {type: integer, minimum: 0, maximum: 10000000, description: 'Optional. A count that is over the month''s remaining records is refused at once (402).'}
+        webhook_url: {type: string, format: uri, maxLength: 500, description: 'Accepted and kept with the batch; no notification is sent yet. Poll GET /v1/batches/{batch_id}.'}
+    Batch:
+      type: object
+      additionalProperties: false
+      required: [batch_id, operation, state, created]
+      properties:
+        batch_id: {type: string}
+        operation: {type: string, enum: [geocode, reverse]}
+        state:
+          type: string
+          enum: [waiting_for_upload, checking, running, succeeded, failed, cancelling, cancelled, expired]
+          description: succeeded, failed, cancelled and expired are final. Only a succeeded batch is counted and has results.
+        created: {type: string, format: date-time}
+        started: {type: string, format: date-time}
+        finished: {type: string, format: date-time}
+        deadline: {type: string, format: date-time, description: 24 hours after start.}
+        late: {type: boolean, description: 'Finished after its deadline: the results are delivered and no rows are counted (SLA).'}
+        rows: {type: integer, minimum: 0}
+        rows_done: {type: integer, minimum: 0}
+        codes: {type: object, additionalProperties: {type: integer}, description: Rows by answer code.}
+        data_version: {type: string}
+        error: {type: string, description: Why a batch failed.}
+        files_deleted: {type: string, format: date-time, description: When you had the input and results deleted.}
+        upload_url: {type: string, format: uri, description: 'An upload session for the file: PUT the CSV to it, without a key. Only in the answer to createBatch.'}
+        upload_expires: {type: string, format: date-time, description: 'Only in the answer to createBatch: a week after it.'}
+    Usage:
+      type: object
+      additionalProperties: false
+      required: [plan, records_used, records_limit, records_remaining, resets]
+      properties:
+        plan: {type: string}
+        records_used: {type: integer, minimum: 0}
+        records_limit: {type: integer, minimum: 0}
+        records_remaining: {type: integer, minimum: 0}
+        resets: {type: string, format: date-time}
+        note: {type: string}
+    PriceList:
+      type: object
+      description: A free allowance, then plans paid in advance. No price per record exists, and nothing is charged above a plan.
+      additionalProperties: false
+      required: [price_list_id, currency, billing, record, free, plans, plan_defaults, overage]
+      properties:
+        price_list_id: {type: string}
+        currency: {type: string, const: USD}
+        billing: {type: string, description: How plans are paid.}
+        record: {type: string, description: What one record is.}
+        free:
+          type: object
+          additionalProperties: false
+          required: [id, records_per_month, rate_per_second, max_batch_rows, card_required]
+          properties:
+            id: {type: string, const: free}
+            records_per_month: {type: integer}
+            rate_per_second: {type: integer}
+            max_batch_rows: {type: integer}
+            card_required: {type: boolean}
+        plan_defaults:
+          type: object
+          additionalProperties: false
+          description: The limits of every paid plan.
+          required: [rate_per_second, max_batch_rows, free_records_stack, rate_note]
+          properties:
+            rate_per_second: {type: integer}
+            max_batch_rows: {type: integer}
+            free_records_stack: {type: boolean, description: Whether the free allowance is added to a plan's records.}
+            rate_note: {type: string}
+        overage:
+          type: object
+          additionalProperties: false
+          required: [default, choices, at_the_limit]
+          properties:
+            default: {type: string, const: stop}
+            choices: {type: array, items: {type: string, const: stop}}
+            at_the_limit: {type: string}
+        plans:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, records_per_month, monthly_usd, annual_usd]
+            properties:
+              id: {type: string}
+              records_per_month: {type: integer}
+              monthly_usd: {type: number}
+              annual_usd: {type: number}

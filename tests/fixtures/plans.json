@@ -1,0 +1,5 @@
+{"price_list_id": "example-1", "currency": "USD", "billing": "Paid in advance, monthly or annually.", "record": "One answered address or coordinate.",
+ "free": {"id": "free", "records_per_month": 10000, "rate_per_second": 10, "max_batch_rows": 10000, "card_required": false},
+ "plan_defaults": {"rate_per_second": 100, "max_batch_rows": 10000000, "free_records_stack": false, "rate_note": "Calls a second for each key."},
+ "overage": {"default": "stop", "choices": ["stop"], "at_the_limit": "The account stops until the next month."},
+ "plans": [{"id": "example_small", "records_per_month": 100000, "monthly_usd": 10, "annual_usd": 100}]}

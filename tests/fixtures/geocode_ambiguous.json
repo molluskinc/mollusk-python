@@ -1,0 +1,8 @@
+{"request_id": "0123456789abcdef01234569",
+ "result": {"code": "AMBIGUOUS", "confidence": 0, "notes": ["statewide_search"],
+  "candidates": [
+   {"candidate_id": "c1.ZZ.99001.main_20st.10.00001", "county_fips": "99001", "accuracy": "parcel",
+    "address": {"house_number": "10", "street": "Main St", "city": "Springfield", "state": "ZZ", "zip": "00001", "formatted": "10 Main St, Springfield, ZZ 00001"}},
+   {"candidate_id": "c1.ZZ.99003.main_20st.10.00003", "county_fips": "99003", "accuracy": "address_point",
+    "address": {"house_number": "10", "street": "Main St", "city": "Fairview", "state": "ZZ", "zip": "00003", "formatted": "10 Main St, Fairview, ZZ 00003"}}]},
+ "data_version": "2026m12d", "code_version": "0.1.0", "attribution": ["Public parcel, building footprint and address data", "Example licence notice of the building footprint data"]}

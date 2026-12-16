@@ -1,0 +1,9 @@
+{"request_id": "0123456789abcdef0123456a",
+ "parcel": {"parcel_id": "99001.12-0034", "mollusk_parcel_id": "mp_01jb2x", "parcels_parcel_id": "3f9c2a7d41e0b86c", "county_fips": "99001", "tolerance_m": 1,
+  "geometry": {"type": "Polygon", "coordinates": [[[-139.9991, 30.0001], [-139.9988, 30.0001], [-139.9988, 30.0003], [-139.9991, 30.0003], [-139.9991, 30.0001]]]},
+  "buildings": [
+   {"rooftop": true, "area_m2": 180.5, "height_m": 6.2, "confidence": 0.93,
+    "geometry": {"type": "Polygon", "coordinates": [[[-139.99903, 30.00014], [-139.99887, 30.00014], [-139.99887, 30.00026], [-139.99903, 30.00026], [-139.99903, 30.00014]]]}},
+   {"rooftop": false, "area_m2": 36, "height_m": null, "confidence": null,
+    "geometry": {"type": "Polygon", "coordinates": [[[-139.99908, 30.00022], [-139.99904, 30.00022], [-139.99904, 30.00028], [-139.99908, 30.00028], [-139.99908, 30.00022]]]}}]},
+ "data_version": "2026m12d", "code_version": "0.1.0", "attribution": ["Public parcel, building footprint and address data", "Example licence notice of the building footprint data"]}

@@ -1,0 +1,7 @@
+{"request_id": "0123456789abcdef0123456a",
+ "results": [
+  {"index": 0, "id": "a1", "code": "OK", "accuracy": "rooftop", "lat": 30.000203, "lon": -139.998951, "confidence": 0.95, "county_fips": "99001", "parcel_id": "99001.12-0034",
+   "address": {"house_number": "10", "street": "Main St", "city": "Springfield", "state": "ZZ", "zip": "00001", "formatted": "10 Main St, Springfield, ZZ 00001"}, "corrections": []},
+  {"index": 1, "id": 2, "error": {"code": "bad_request", "message": "Send either address or street."}},
+  {"index": 2, "id": "a3", "code": "NO_MATCH", "confidence": 0, "notes": ["unknown_city"], "address": {"city": "Nowhere", "state": "ZZ", "formatted": "Nowhere, ZZ"}}],
+ "data_version": "2026m12d", "code_version": "0.1.0", "attribution": ["Public parcel, building footprint and address data", "Example licence notice of the building footprint data"]}

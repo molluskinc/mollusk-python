@@ -1,0 +1,6 @@
+{"request_id": "0123456789abcdef0123456b",
+ "result": {"code": "OK", "accuracy": "inside_parcel", "lat": 30.000203, "lon": -139.998951, "confidence": 1, "distance_m": 2.4,
+  "county_fips": "99001", "parcel_id": "99001.12-0034", "mollusk_parcel_id": "mp_01jb2x",
+  "address": {"house_number": "10", "street": "Main St", "city": "Springfield", "state": "ZZ", "zip": "00001", "formatted": "10 Main St, Springfield, ZZ 00001"},
+  "corrections": []},
+ "data_version": "2026m12d", "code_version": "0.1.0", "attribution": ["Public parcel, building footprint and address data", "Example licence notice of the building footprint data"]}
