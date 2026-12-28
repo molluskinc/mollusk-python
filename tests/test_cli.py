@@ -30,6 +30,7 @@ def test_geocode_table(api: MockAPI, capsys: pytest.CaptureFixture[str]) -> None
     assert code == 0
     assert "rooftop" in out and "30.000203, -139.998951" in out and "zip: 00002 -> 00001" in out
     assert "attribution:" in out
+    assert "8f364267116ab74" in out
 
 
 def test_geocode_json_and_parts(api: MockAPI, capsys: pytest.CaptureFixture[str]) -> None:
@@ -92,6 +93,7 @@ def _bulk_echo(codes: Dict[int, str]) -> Callable[[httpx.Request], httpx.Respons
                         "accuracy": "rooftop",
                         "lat": 30.0,
                         "lon": -139.9,
+                        "h3": "8f364266dc8c8ac",
                         "confidence": 0.9,
                         "address": {"formatted": it.get("address", "pt"), "city": "Springfield", "state": "ZZ"},
                         "corrections": [],
@@ -133,6 +135,10 @@ def test_batch_csv_chunks_and_paces(
     assert rows[0]["my_id"] == "r1" and rows[0]["geo_code"] == "OK" and rows[0]["geo_lat"] == "30.0"
     assert rows[2]["geo_code"] == "OK"  # not_answered was sent again
     assert rows[4]["geo_code"] == "" and rows[4]["geo_error"].startswith("bad_request")
+    assert rows[0]["geo_h3"] == "8f364266dc8c8ac" and rows[4]["geo_h3"] == ""
+    # new result columns only ever go at the end, so readers by position keep working
+    header = next(csv.reader(dst.open()))
+    assert header[-2:] == ["geo_source_id", "geo_h3"]
     sizes = [len(json.loads(r.content)["addresses"]) for r in api.requests]
     # first call 25 items, the resend of one item, then chunks of 2 x the key's rate (10/s)
     assert sizes[:2] == [25, 1] and set(sizes[2:]) <= {20, 15} and sum(sizes) == 61

@@ -3,6 +3,13 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- `h3` on `Answer` (forward, candidate and reverse answers with a point): the H3 resolution-15 cell as 15
+  lower-case hex digits, `None` without a point. `mollusk batch` writes it as a new last column (`geo_h3`), so an
+  output started by an earlier version cannot be continued with `--resume`; the table output shows it too.
+
 ## [0.1.0] - unreleased
 
 ### Added
