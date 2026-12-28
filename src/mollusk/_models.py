@@ -179,6 +179,7 @@ class Answer:
     mollusk_parcel_id: Optional[str] = None
     parcels_parcel_id: Optional[str] = None
     source_id: Optional[str] = None
+    h3: Optional[str] = None
     distance_m: Optional[float] = None
     spread_m: Optional[float] = None
     candidates: List[Candidate] = field(default_factory=list)
@@ -206,6 +207,7 @@ class Answer:
             mollusk_parcel_id=d.get("mollusk_parcel_id"),
             parcels_parcel_id=d.get("parcels_parcel_id"),
             source_id=d.get("source_id"),
+            h3=d.get("h3"),
             distance_m=_opt_float(d.get("distance_m")),
             spread_m=_opt_float(d.get("spread_m")),
             candidates=[Candidate.from_dict(c) for c in d.get("candidates") or []],

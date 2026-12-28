@@ -41,6 +41,7 @@ def test_geocode_one_line_posts_json(api: MockAPI, client: mollusk.Client) -> No
     assert a.corrections[0].field == "zip" and a.corrections[0].from_ == "00002" and a.corrections[0].to == "00001"
     assert a.parcel_id == "99001.12-0034" and a.mollusk_parcel_id == "mp_01jb2x"
     assert a.source_id == "example_source_1"
+    assert a.h3 == "8f364267116ab74"
     assert r.data_version == "2026m12d" and r.attribution
     assert r.rate_limit is not None and r.rate_limit.rate_limit == 10 and r.rate_limit.quota_remaining == 8766
     assert r.rate_limit.quota_reset == dt.datetime(2027, 1, 1, tzinfo=dt.timezone.utc)
@@ -70,6 +71,7 @@ def test_reverse(api: MockAPI, client: mollusk.Client) -> None:
     r = client.reverse(30.00018, -139.99896, inside_parcel=True)
     assert api.body() == {"lat": 30.00018, "lon": -139.99896, "inside_parcel": True}
     assert r.result.accuracy == "inside_parcel" and r.result.distance_m == 2.4
+    assert r.result.h3 == "8f364267116ab74"
 
 
 def test_geocode_bulk(api: MockAPI, client: mollusk.Client) -> None:

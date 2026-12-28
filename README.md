@@ -148,8 +148,8 @@ mollusk batch in.csv -o out.csv --resume          # continue after a stop
 It reads the file in chunks, keeps to the key's rate (from the `X-RateLimit-Limit` header), sends items that
 were not answered in time again, and appends each chunk to the output as it is answered. The output has all your
 columns plus `geo_code`, `geo_accuracy`, `geo_lat`, `geo_lon`, `geo_confidence`, `geo_formatted`, the address parts,
-`geo_county_fips`, `geo_parcel_id`, `geo_notes`, `geo_candidates`, `geo_corrections` and `geo_error`
-(`--prefix` changes `geo_`). Each answered row is one record of your plan.
+`geo_county_fips`, `geo_parcel_id`, `geo_notes`, `geo_candidates`, `geo_corrections`, `geo_error` and, last,
+`geo_h3` (`--prefix` changes `geo_`). Each answered row is one record of your plan.
 
 ### Batch file jobs
 

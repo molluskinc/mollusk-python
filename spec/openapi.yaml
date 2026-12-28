@@ -969,6 +969,7 @@ components:
           allOf: [{$ref: '#/components/schemas/ParcelsParcelId'}]
           description: 'The same parcel''s id in Mollusk''s parcels data: there whenever parcel_id is, except from data built before 2026-12-16. Not a key of GET /v1/parcels/{parcel_id}.'
         source_id: {$ref: '#/components/schemas/SourceId'}
+        h3: {type: string, pattern: '^[0-9a-f]{15}$', description: 'The H3 cell (resolution 15) of lat and lon as returned, as 15 lower-case hex digits; there whenever lat and lon are. Coarser cells follow from it (cell_to_parent).'}
         distance_m: {type: number, minimum: 0, description: 'Reverse only: distance from the given point.'}
         spread_m: {type: number, minimum: 0, description: 'How far apart the places with this address are, when there are several.'}
         candidates:

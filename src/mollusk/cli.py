@@ -45,6 +45,7 @@ RESULT_COLUMNS = (
     "corrections",
     "error",
     "source_id",
+    "h3",
 )
 # How many times an item that was not answered in time (not_answered, internal) is sent again.
 ITEM_RESENDS = 2
@@ -87,6 +88,7 @@ def _print_answer(resp: GeocodeResponse, out: TextIO) -> None:
             ("spread_m", a.spread_m),
             ("notes", ", ".join(a.notes)),
             ("corrections", "; ".join(f"{c.field}: {c.from_} -> {c.to}" for c in a.corrections)),
+            ("h3", a.h3),
         ],
         out,
     )
@@ -267,6 +269,7 @@ def _result_row(item: BulkItem) -> Dict[str, Any]:
         "corrections": json.dumps(a.raw.get("corrections"), separators=(",", ":")) if a.ok else "",
         "error": "",
         "source_id": a.source_id or "",
+        "h3": a.h3 or "",
     }
 
 
